@@ -21,6 +21,8 @@ type Gene struct {
 	Fitness        float64                `json:"fitness"`
 	LifetimeTrials int                    `json:"lifetime_trials"`
 	Birth          time.Time              `json:"birth"`
+	LastUsed       time.Time              `json:"last_used"`
+	Status         string                 `json:"status"`
 	Alive          bool                   `json:"alive"`
 	Lineage        []GeneID               `json:"lineage,omitempty"`
 }
@@ -38,13 +40,16 @@ func NewPool(maxGenes int) *Pool {
 		rng:      rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 
+	now := time.Now()
 	seed := SeedGenes()
 	for _, g := range seed {
 		if len(pool.genes) >= maxGenes {
 			break
 		}
 		g.Alive = true
-		g.Birth = time.Now()
+		g.Birth = now
+		g.LastUsed = now
+		g.Status = "active"
 		pool.genes = append(pool.genes, g)
 	}
 
@@ -60,7 +65,10 @@ func (p *Pool) Add(g *Gene) {
 	}
 
 	g.ID = newGeneID()
-	g.Birth = time.Now()
+	now := time.Now()
+	g.Birth = now
+	g.LastUsed = now
+	g.Status = "active"
 	g.Alive = true
 	p.genes = append(p.genes, g)
 }
@@ -98,12 +106,40 @@ func (p *Pool) UpdateFitness(id GeneID, delta float64) {
 		if g.ID == id && g.Alive {
 			g.Fitness += delta
 			g.LifetimeTrials++
+			g.LastUsed = time.Now()
 			if g.Fitness < 0 {
 				g.Fitness = 0
 			}
 			return
 		}
 	}
+}
+
+func (p *Pool) Touch(id GeneID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	for _, g := range p.genes {
+		if g.ID == id && g.Alive {
+			g.LastUsed = time.Now()
+			return
+		}
+	}
+}
+
+func (p *Pool) Revive(id GeneID) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	for _, g := range p.genes {
+		if g.ID == id && g.Status == "hibernating" {
+			g.Status = "active"
+			g.Alive = true
+			g.LastUsed = time.Now()
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Pool) Count() int {

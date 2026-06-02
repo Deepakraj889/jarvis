@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  push:
+    tags: [v*]
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Build binaries
+        run: |
+          mkdir -p dist
+          declare -A matrix=(
+            ["linux/amd64"]="linux amd64"
+            ["linux/arm64"]="linux arm64"
+            ["darwin/amd64"]="darwin amd64"
+            ["darwin/arm64"]="darwin arm64"
+            ["windows/amd64"]="windows amd64"
+          )
+          for key in "${!matrix[@]}"; do
+            IFS=' ' read -r goos goarch <<< "${matrix[$key]}"
+            ext=""
+            [ "$goos" = "windows" ] && ext=".exe"
+            echo "Building jarvis-$goos-$goarch..."
+            (cd agent && GOOS=$goos GOARCH=$goarch go build -o "../dist/jarvis-$goos-$goarch$ext" ./cmd/jarvis)
+          done
+
+      - name: Generate checksums
+        run: cd dist && sha256sum jarvis-* > checksums.txt
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Jarvis ${{ github.ref_name }}
+          body_path: CHANGELOG.md
+          fail_on_unmatched_files: false
+          files: dist/*

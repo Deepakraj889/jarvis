@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"time"
 )
 
@@ -270,5 +271,23 @@ func getBuiltinTools() []Tool {
 			permissionLevel: 2,
 			timeout:         60 * time.Second,
 		},
+		NewEmailSendTool(EmailSendConfig{
+			SMTPHost: os.Getenv("JARVIS_SMTP_HOST"),
+			SMTPPort: func() int {
+				if p, err := strconv.Atoi(os.Getenv("JARVIS_SMTP_PORT")); err == nil {
+					return p
+				}
+				return 587
+			}(),
+			Username: os.Getenv("JARVIS_SMTP_USER"),
+			Password: os.Getenv("JARVIS_SMTP_PASS"),
+		}),
+		NewEmailReplyTool(),
+		NewEmailArchiveTool(),
+		NewCalendarQueryTool(),
+		NewAccountDeleteTool(),
+		NewAccountModifyTool(),
+		NewOSSettingModifyTool(),
+		NewServiceInstallTool(),
 	}
 }
