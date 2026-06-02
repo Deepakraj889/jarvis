@@ -8,6 +8,10 @@ import (
 	"github.com/Deepakraj889/jarvis/agent/internal/llm"
 )
 
+type ThinkerInterface interface {
+	Think(ctx context.Context, req ThinkingRequest) (*ThinkingResult, error)
+}
+
 type ThinkingRequest struct {
 	Purpose  string
 	Context  string
