@@ -105,6 +105,38 @@ func (s *Selection) BayesianUpdate(currentFitness float64, feedback float64, wei
 	return currentFitness + weight*feedback*currentFitness
 }
 
+func (s *Selection) EffectiveCull(population []*Gene, fraction float64, selectionPressure float64) []*Gene {
+	if len(population) == 0 {
+		return population
+	}
+
+	cullCount := int(float64(len(population)) * fraction)
+	if cullCount < 1 {
+		cullCount = 1
+	}
+
+	sorted := make([]*Gene, len(population))
+	copy(sorted, population)
+
+	for i := 0; i < len(sorted); i++ {
+		for j := i + 1; j < len(sorted); j++ {
+			effI := s.EffectiveFitness(sorted[i], 1.0)
+			effJ := s.EffectiveFitness(sorted[j], 1.0)
+			if effJ < effI {
+				sorted[i], sorted[j] = sorted[j], sorted[i]
+			}
+		}
+	}
+
+	keep := sorted[cullCount:]
+
+	for _, g := range sorted[:cullCount] {
+		g.Alive = false
+	}
+
+	return keep
+}
+
 func (s *Selection) Cull(population []*Gene, fraction float64) []*Gene {
 	if len(population) == 0 {
 		return population

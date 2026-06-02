@@ -14,7 +14,8 @@ func TestMetaCognitionNew(t *testing.T) {
 	path := filepath.Join(os.TempDir(), "jarvis_test_meta")
 	defer os.RemoveAll(path)
 
-	mem, _ := memory.New(path)
+	embed := memory.NewLocalEmbedding(64)
+	mem, _ := memory.New(path, embed)
 	graph := identity.NewGraph(path)
 	narrator := identity.NewNarrator(graph)
 
@@ -29,7 +30,8 @@ func TestMetaCognitionCycle(t *testing.T) {
 	path := filepath.Join(os.TempDir(), "jarvis_test_meta2")
 	defer os.RemoveAll(path)
 
-	mem, _ := memory.New(path)
+	embed := memory.NewLocalEmbedding(64)
+	mem, _ := memory.New(path, embed)
 	graph := identity.NewGraph(path)
 	narrator := identity.NewNarrator(graph)
 
@@ -49,7 +51,8 @@ func TestMetaCognitionWithCommitments(t *testing.T) {
 	path := filepath.Join(os.TempDir(), "jarvis_test_meta3")
 	defer os.RemoveAll(path)
 
-	mem, _ := memory.New(path)
+	embed := memory.NewLocalEmbedding(64)
+	mem, _ := memory.New(path, embed)
 	graph := identity.NewGraph(path)
 	narrator := identity.NewNarrator(graph)
 
@@ -76,7 +79,8 @@ func TestMetaCognitionSummary(t *testing.T) {
 	path := filepath.Join(os.TempDir(), "jarvis_test_meta4")
 	defer os.RemoveAll(path)
 
-	mem, _ := memory.New(path)
+	embed := memory.NewLocalEmbedding(64)
+	mem, _ := memory.New(path, embed)
 	graph := identity.NewGraph(path)
 	narrator := identity.NewNarrator(graph)
 
@@ -95,7 +99,8 @@ func TestMetaCognitionInsights(t *testing.T) {
 	path := filepath.Join(os.TempDir(), "jarvis_test_meta5")
 	defer os.RemoveAll(path)
 
-	mem, _ := memory.New(path)
+	embed := memory.NewLocalEmbedding(64)
+	mem, _ := memory.New(path, embed)
 	graph := identity.NewGraph(path)
 	narrator := identity.NewNarrator(graph)
 

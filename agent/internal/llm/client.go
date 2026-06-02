@@ -67,6 +67,8 @@ type Endpoint struct {
 type Client struct {
 	providers []Provider
 	endpoints []Endpoint
+	router    *Router
+	cache     *Cache
 }
 
 func NewClient(endpoints []Endpoint) (*Client, error) {
@@ -83,7 +85,16 @@ func NewClient(endpoints []Endpoint) (*Client, error) {
 		providers = append(providers, p)
 	}
 
-	return &Client{providers: providers, endpoints: endpoints}, nil
+	profiles := DiscoverEndpoints(endpoints)
+	router := NewRouter(profiles)
+	cache := NewCache(100)
+
+	return &Client{
+		providers: providers,
+		endpoints: endpoints,
+		router:    router,
+		cache:     cache,
+	}, nil
 }
 
 func newProvider(ep Endpoint) (Provider, error) {
@@ -98,6 +109,10 @@ func newProvider(ep Endpoint) (Provider, error) {
 }
 
 func (c *Client) Complete(ctx context.Context, req Request) (*Response, error) {
+	if cached, ok := c.cache.Get(req); ok {
+		return cached, nil
+	}
+
 	var lastErr error
 	for _, p := range c.providers {
 		resp, err := p.Complete(ctx, req)
@@ -105,6 +120,8 @@ func (c *Client) Complete(ctx context.Context, req Request) (*Response, error) {
 			lastErr = err
 			continue
 		}
+
+		c.cache.Set(req, resp)
 		return resp, nil
 	}
 	return nil, fmt.Errorf("%w: %v", ErrAllFailed, lastErr)
@@ -119,4 +136,19 @@ func (c *Client) Stream(ctx context.Context, req Request) (<-chan Chunk, error) 
 
 func (c *Client) Providers() []Provider {
 	return c.providers
+}
+
+func (c *Client) Router() *Router {
+	return c.router
+}
+
+func (c *Client) Cache() *Cache {
+	return c.cache
+}
+
+func (c *Client) SelectEndpoint(purpose string) *EndpointProfile {
+	if c.router == nil {
+		return nil
+	}
+	return c.router.Select(purpose)
 }

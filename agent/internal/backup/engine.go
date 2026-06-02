@@ -29,6 +29,8 @@ type Engine struct {
 	storagePath   string
 	encryptionKey []byte
 	manifests     []BackupManifest
+	drive         *GoogleDrive
+	stateTree     *StateTree
 }
 
 func NewEngine(storagePath string, encryptionKey []byte) *Engine {
@@ -36,6 +38,8 @@ func NewEngine(storagePath string, encryptionKey []byte) *Engine {
 		storagePath:   filepath.Join(storagePath, "backups"),
 		encryptionKey: encryptionKey,
 		manifests:     make([]BackupManifest, 0, 100),
+		drive:         NewGoogleDrive(storagePath),
+		stateTree:     NewStateTree(storagePath, encryptionKey),
 	}
 	e.loadManifests()
 	return e
@@ -80,7 +84,32 @@ func (e *Engine) CreateSnapshot(backupType string, data []byte) (*BackupManifest
 }
 
 func (e *Engine) CreateDelta(backupType string, data []byte) (*BackupManifest, error) {
-	return e.CreateBackup("delta_"+backupType, data)
+	if err := e.stateTree.AppendDelta(data); err != nil {
+		return nil, fmt.Errorf("statetree append delta: %w", err)
+	}
+
+	manifest, err := e.CreateBackup("delta_"+backupType, data)
+	if err != nil {
+		return nil, err
+	}
+
+	e.tryUploadToDrive(manifest.ID + ".enc")
+
+	return manifest, nil
+}
+
+func (e *Engine) tryUploadToDrive(filename string) {
+	if err := e.drive.Authenticate(); err != nil {
+		return
+	}
+
+	backupPath := filepath.Join(e.storagePath, filename)
+	data, err := os.ReadFile(backupPath)
+	if err != nil {
+		return
+	}
+
+	e.drive.Upload(filename, data)
 }
 
 func (e *Engine) RestoreLatest(backupType string) ([]byte, error) {
@@ -100,7 +129,26 @@ func (e *Engine) RestoreLatest(backupType string) ([]byte, error) {
 		return nil, fmt.Errorf("no backup found for type %q", backupType)
 	}
 
-	return e.readBackup(latest)
+	data, err := e.readBackup(latest)
+	if err == nil {
+		return data, nil
+	}
+
+	if e.drive.Authenticate() == nil {
+		files, listErr := e.drive.List()
+		if listErr == nil {
+			for _, f := range files {
+				if f.Name == latest.ID+".enc" {
+					driveData, dlErr := e.drive.Download(f.ID)
+					if dlErr == nil {
+						return e.decrypt(driveData)
+					}
+				}
+			}
+		}
+	}
+
+	return nil, err
 }
 
 func (e *Engine) RestoreByID(id string) ([]byte, error) {

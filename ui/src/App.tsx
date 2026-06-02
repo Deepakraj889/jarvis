@@ -7,6 +7,7 @@ import StatusBar from "./components/StatusBar";
 import CausalGraph from "./components/CausalGraph";
 import { useGPU } from "./hooks/useGPU";
 import { useAgent } from "./hooks/useAgent";
+import { AttentionDetector } from "./components/AttentionDetector";
 import "./App.css";
 
 function App() {
@@ -74,6 +75,10 @@ function App() {
           />
           <button onClick={handleSend}>Send</button>
         </div>
+      </div>
+
+      <div style={{ position: "fixed", top: 12, right: 12, zIndex: 2 }}>
+        <AttentionDetector />
       </div>
 
       <StatusBar

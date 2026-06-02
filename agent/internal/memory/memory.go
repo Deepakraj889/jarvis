@@ -2,6 +2,7 @@ package memory
 
 import (
 	"container/ring"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -41,12 +42,17 @@ type Interface interface {
 }
 
 type Memory struct {
-	t1   *T1Memory
-	t2   *T2Memory
-	hnsw *HNSWIndex
+	t1        *T1Memory
+	t2        *T2Memory
+	t4        *SemanticGraph
+	t5        *ProcedureCache
+	hnsw      *HNSWIndex
+	embedding EmbeddingService
+	storage   string
+	cancel    context.CancelFunc
 }
 
-func New(storagePath string) (*Memory, error) {
+func New(storagePath string, embedding EmbeddingService) (*Memory, error) {
 	t2Path := filepath.Join(storagePath, "memory.db")
 
 	t1 := NewT1Memory()
@@ -55,12 +61,18 @@ func New(storagePath string) (*Memory, error) {
 		return nil, fmt.Errorf("init T2 memory: %w", err)
 	}
 
-	hnsw := NewHNSWIndex(100)
+	hnsw := NewHNSWIndex(100, embedding)
+	t4 := NewSemanticGraph(embedding, 1000)
+	t5 := NewProcedureCache(100)
 
 	return &Memory{
-		t1:   t1,
-		t2:   t2,
-		hnsw: hnsw,
+		t1:        t1,
+		t2:        t2,
+		t4:        t4,
+		t5:        t5,
+		hnsw:      hnsw,
+		embedding: embedding,
+		storage:   storagePath,
 	}, nil
 }
 
@@ -70,6 +82,14 @@ func (m *Memory) Store(rec Record) error {
 		return err
 	}
 	m.hnsw.Insert(rec)
+	if m.t4 != nil {
+		m.t4.Insert(rec)
+	}
+
+	if m.t5 != nil && rec.Type == "procedure" {
+		m.t5.Add(ProcedureEntry{Key: rec.Source, Template: rec.Summary})
+	}
+
 	return nil
 }
 
@@ -87,6 +107,13 @@ func (m *Memory) Query(q Query) ([]Record, error) {
 		return t2Results, nil
 	}
 
+	if q.Text != "" && m.t4 != nil {
+		t4Results, err := m.t4.SearchSimilar(q.Text, q.Limit)
+		if err == nil && len(t4Results) > 0 {
+			return t4Results, nil
+		}
+	}
+
 	recent := m.t1.Query(q)
 	return recent, nil
 }
@@ -96,12 +123,91 @@ func (m *Memory) Recent(limit int) ([]Record, error) {
 }
 
 func (m *Memory) Close() error {
+	if m.cancel != nil {
+		m.cancel()
+	}
 	return m.t2.Close()
 }
 
-func (m *Memory) T1() *T1Memory    { return m.t1 }
-func (m *Memory) T2() *T2Memory    { return m.t2 }
-func (m *Memory) HNSW() *HNSWIndex { return m.hnsw }
+func (m *Memory) T1() *T1Memory               { return m.t1 }
+func (m *Memory) T2() *T2Memory               { return m.t2 }
+func (m *Memory) HNSW() *HNSWIndex            { return m.hnsw }
+func (m *Memory) T4() *SemanticGraph          { return m.t4 }
+func (m *Memory) T5() *ProcedureCache         { return m.t5 }
+func (m *Memory) Embedding() EmbeddingService { return m.embedding }
+
+func (m *Memory) StartBackgroundPrefetch(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	m.cancel = cancel
+
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.prefetchLoop(ctx)
+			}
+		}
+	}()
+}
+
+func (m *Memory) prefetchLoop(ctx context.Context) {
+	if m.t4 == nil || m.t4.Len() == 0 {
+		return
+	}
+
+	recent := m.t1.Recent(5)
+	if len(recent) == 0 {
+		return
+	}
+
+	var contextBuf string
+	for _, rec := range recent {
+		contextBuf += rec.Summary + " "
+	}
+
+	matches, err := m.t4.SearchSimilar(contextBuf, 3)
+	if err != nil || len(matches) == 0 {
+		return
+	}
+
+	for _, match := range matches {
+		m.t1.Store(match)
+	}
+}
+
+func (m *Memory) Budget() map[string]int64 {
+	budget := make(map[string]int64)
+
+	budget["t1"] = int64(m.t1.ring.Len())
+
+	m.t2.mu.RLock()
+	budget["t2"] = int64(len(m.t2.records))
+	m.t2.mu.RUnlock()
+
+	budget["t4"] = int64(m.t4.Len())
+
+	budget["t5"] = int64(m.t5.Len())
+
+	budget["hnsw"] = int64(m.hnsw.Len())
+
+	pattern := m.storage + "/*.archive"
+	matches, _ := filepath.Glob(pattern)
+	var t3Size int64
+	for _, p := range matches {
+		info, err := os.Stat(p)
+		if err == nil {
+			t3Size += info.Size()
+		}
+	}
+	budget["t3_size_bytes"] = t3Size
+
+	return budget
+}
 
 type T1Memory struct {
 	mu   sync.RWMutex

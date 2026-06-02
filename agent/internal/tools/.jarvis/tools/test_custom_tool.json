@@ -1,0 +1,9 @@
+[
+  {
+    "name": "test_custom_tool",
+    "description": "a test custom tool",
+    "command": "echo custom",
+    "permission": 0,
+    "timeout_sec": 30
+  }
+]

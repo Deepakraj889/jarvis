@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
@@ -44,6 +45,23 @@ func (s State) String() string {
 	}
 }
 
+type CellStatus string
+
+const (
+	StatusRegistered CellStatus = "registered"
+	StatusRunning    CellStatus = "running"
+	StatusFailed     CellStatus = "failed"
+	StatusStopped    CellStatus = "stopped"
+)
+
+type WatchdogTier int
+
+const (
+	L1 WatchdogTier = 1
+	L2 WatchdogTier = 2
+	L3 WatchdogTier = 3
+)
+
 type CellState int
 
 const (
@@ -75,10 +93,13 @@ const (
 type Cell struct {
 	Name         string
 	State        CellState
+	Status       CellStatus
 	HealthFn     func() bool
 	StartFn      func() error
 	StopFn       func() error
+	Run          func(context.Context) error
 	RestartCount int
+	LastError    error
 	lastRestart  time.Time
 	mu           sync.Mutex
 }
@@ -91,11 +112,13 @@ type Supervisor struct {
 }
 
 type WALEntry struct {
+	ID        string    `json:"id,omitempty"`
 	Timestamp time.Time `json:"ts"`
 	CellName  string    `json:"cell"`
 	FromState CellState `json:"from"`
 	ToState   CellState `json:"to"`
 	Failed    bool      `json:"failed"`
+	Action    string    `json:"action,omitempty"`
 }
 
 type WAL struct {
@@ -105,11 +128,21 @@ type WAL struct {
 }
 
 type Watchdog struct {
-	l1Ticker *time.Ticker
-	l2Ticker *time.Ticker
-	l3Ticker *time.Ticker
-	stopCh   chan struct{}
-	wg       sync.WaitGroup
+	l1Ticker   *time.Ticker
+	l2Ticker   *time.Ticker
+	l3Ticker   *time.Ticker
+	stopCh     chan struct{}
+	wg         sync.WaitGroup
+	tier       WatchdogTier
+	supervisor *Supervisor
+	bus        eventbus.Bus
+}
+
+type ResourceMetrics struct {
+	GoroutineCount int
+	AllocMB        uint64
+	TotalAllocMB   uint64
+	Degraded       bool
 }
 
 type ResourceGovernor struct {
@@ -158,6 +191,10 @@ func newSupervisor() *Supervisor {
 		backoffBase: 1 * time.Second,
 		backoffMax:  30 * time.Second,
 	}
+}
+
+func NewSupervisor() *Supervisor {
+	return newSupervisor()
 }
 
 func (s *Supervisor) Register(cell *Cell) {
@@ -275,6 +312,139 @@ func (s *Supervisor) ListFailed() []string {
 	return failed
 }
 
+func (s *Supervisor) Add(name string, runFn func(context.Context) error) *Cell {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cell := &Cell{
+		Name:   name,
+		Run:    runFn,
+		Status: StatusRegistered,
+	}
+	s.cells[name] = cell
+	return cell
+}
+
+func (s *Supervisor) Start(ctx context.Context, name string) error {
+	s.mu.RLock()
+	cell, ok := s.cells[name]
+	s.mu.RUnlock()
+
+	if !ok {
+		return fmt.Errorf("cell %s not found", name)
+	}
+
+	cell.mu.Lock()
+	if cell.Status == StatusRunning {
+		cell.mu.Unlock()
+		return nil
+	}
+	cell.Status = StatusRunning
+	cell.LastError = nil
+	if cell.Run == nil {
+		cell.mu.Unlock()
+		return fmt.Errorf("cell %s has no run function", name)
+	}
+	cell.mu.Unlock()
+
+	go func() {
+		for {
+			err := cell.Run(ctx)
+			if err == nil {
+				cell.mu.Lock()
+				cell.Status = StatusStopped
+				cell.mu.Unlock()
+				return
+			}
+
+			cell.mu.Lock()
+			cell.RestartCount++
+			cell.LastError = err
+			cell.State = CellFailed
+			cell.Status = StatusFailed
+
+			if cell.RestartCount > 5 && time.Since(cell.lastRestart) < time.Minute {
+				cell.mu.Unlock()
+				log.Printf("cell %s permanently failed after %d restarts in 1 minute", name, cell.RestartCount)
+				return
+			}
+			cell.mu.Unlock()
+
+			backoff := s.backoffBase * (1 << min(cell.RestartCount-1, 5))
+			if backoff > s.backoffMax {
+				backoff = s.backoffMax
+			}
+
+			log.Printf("cell %s failed, restarting in %v (attempt %d)", name, backoff, cell.RestartCount)
+
+			select {
+			case <-time.After(backoff):
+			case <-ctx.Done():
+				return
+			}
+
+			cell.mu.Lock()
+			cell.Status = StatusRunning
+			cell.lastRestart = time.Now()
+			cell.mu.Unlock()
+		}
+	}()
+
+	return nil
+}
+
+func (s *Supervisor) Stop(name string) {
+	s.mu.RLock()
+	cell, ok := s.cells[name]
+	s.mu.RUnlock()
+
+	if !ok {
+		return
+	}
+
+	cell.mu.Lock()
+	defer cell.mu.Unlock()
+	cell.Status = StatusStopped
+	cell.State = CellStopped
+	if cell.StopFn != nil {
+		cell.StopFn()
+	}
+}
+
+func (s *Supervisor) GetCell(name string) *Cell {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cell, ok := s.cells[name]
+	if !ok {
+		return nil
+	}
+	return cell
+}
+
+func (s *Supervisor) ListCells() []*Cell {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cells := make([]*Cell, 0, len(s.cells))
+	for _, cell := range s.cells {
+		cells = append(cells, cell)
+	}
+	return cells
+}
+
+func (s *Supervisor) HealthyCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	count := 0
+	for _, cell := range s.cells {
+		cell.mu.Lock()
+		if cell.Status == StatusRunning || (cell.Status == "" && cell.State == CellRunning) {
+			count++
+		}
+		cell.mu.Unlock()
+	}
+	return count
+}
+
 func newWatchdog() *Watchdog {
 	return &Watchdog{
 		l1Ticker: time.NewTicker(30 * time.Second),
@@ -282,6 +452,71 @@ func newWatchdog() *Watchdog {
 		l3Ticker: time.NewTicker(5 * time.Minute),
 		stopCh:   make(chan struct{}),
 	}
+}
+
+func NewWatchdog(supervisor *Supervisor, bus eventbus.Bus) *Watchdog {
+	return &Watchdog{
+		l1Ticker:   time.NewTicker(30 * time.Second),
+		l2Ticker:   time.NewTicker(60 * time.Second),
+		l3Ticker:   time.NewTicker(5 * time.Minute),
+		stopCh:     make(chan struct{}),
+		tier:       L1,
+		supervisor: supervisor,
+		bus:        bus,
+	}
+}
+
+type WatchdogReport struct {
+	Tier           WatchdogTier
+	Healthy        bool
+	Issues         []string
+	CellsHealthy   int
+	CellsTotal     int
+	DLQDepth       int
+	GoroutineCount int
+}
+
+func (w *Watchdog) Check() *WatchdogReport {
+	report := &WatchdogReport{
+		Tier: w.tier,
+	}
+
+	// L1 checks
+	report.GoroutineCount = runtime.NumGoroutine()
+	if w.bus != nil {
+		report.DLQDepth = w.bus.DLQDepth()
+	}
+	if report.DLQDepth > 1000 {
+		report.Issues = append(report.Issues, "DLQ depth exceeds 1000")
+	}
+
+	// L2 checks
+	if w.supervisor != nil {
+		cells := w.supervisor.ListCells()
+		report.CellsTotal = len(cells)
+		healthy := 0
+		for _, cell := range cells {
+			cell.mu.Lock()
+			if cell.Status == StatusRunning || (cell.Status == "" && cell.State == CellRunning) {
+				healthy++
+			}
+			cell.mu.Unlock()
+		}
+		report.CellsHealthy = healthy
+		if healthy < len(cells) {
+			report.Issues = append(report.Issues, fmt.Sprintf("only %d/%d cells healthy", healthy, len(cells)))
+		}
+	}
+
+	var memStats runtime.MemStats
+	runtime.ReadMemStats(&memStats)
+	memMB := memStats.Alloc / 1024 / 1024
+	if memMB > 400 {
+		report.Issues = append(report.Issues, fmt.Sprintf("memory usage %dMB exceeds threshold", memMB))
+	}
+
+	report.Healthy = len(report.Issues) == 0
+	return report
 }
 
 func (w *Watchdog) Start(d *Daemon) {
@@ -370,22 +605,41 @@ func newResourceGovernor(maxGoroutines int, maxMemoryMB int64) *ResourceGovernor
 	}
 }
 
-func (g *ResourceGovernor) Check() {
-	gNum := runtime.NumGoroutine()
-	if gNum > g.maxGoroutines {
-		g.degraded.Store(true)
-		log.Printf("[resource] goroutine count %d exceeds limit %d, degraded", gNum, g.maxGoroutines)
-		return
+func NewResourceGovernor() *ResourceGovernor {
+	return &ResourceGovernor{
+		maxGoroutines: 5000,
+		maxMemoryMB:   512,
 	}
+}
+
+func (g *ResourceGovernor) Check() *ResourceMetrics {
+	gNum := runtime.NumGoroutine()
 	var memStats runtime.MemStats
 	runtime.ReadMemStats(&memStats)
-	memMB := int64(memStats.Alloc) / 1024 / 1024
-	if memMB > g.maxMemoryMB {
+	memMB := uint64(memStats.Alloc / 1024 / 1024)
+	totalAllocMB := uint64(memStats.TotalAlloc / 1024 / 1024)
+
+	metrics := &ResourceMetrics{
+		GoroutineCount: gNum,
+		AllocMB:        memMB,
+		TotalAllocMB:   totalAllocMB,
+		Degraded:       g.degraded.Load(),
+	}
+
+	if gNum > g.maxGoroutines {
 		g.degraded.Store(true)
+		metrics.Degraded = true
+		log.Printf("[resource] goroutine count %d exceeds limit %d, degraded", gNum, g.maxGoroutines)
+		return metrics
+	}
+	if int64(memMB) > g.maxMemoryMB {
+		g.degraded.Store(true)
+		metrics.Degraded = true
 		log.Printf("[resource] memory %dMB exceeds limit %dMB, degraded", memMB, g.maxMemoryMB)
-		return
+		return metrics
 	}
 	g.degraded.Store(false)
+	return metrics
 }
 
 func (g *ResourceGovernor) IsDegraded() bool {
@@ -410,6 +664,10 @@ func newWAL(path string) *WAL {
 		}
 	}
 	return w
+}
+
+func NewWAL(path string) *WAL {
+	return newWAL(path)
 }
 
 func (w *WAL) Log(entry WALEntry) {
@@ -440,6 +698,33 @@ func (w *WAL) Clear() {
 	defer w.mu.Unlock()
 	w.entries = nil
 	os.Remove(w.path)
+}
+
+var walIDCounter uint64
+
+func (w *WAL) Append(cellName, action string) {
+	id := fmt.Sprintf("%d", atomic.AddUint64(&walIDCounter, 1))
+	entry := WALEntry{
+		ID:        id,
+		CellName:  cellName,
+		Action:    action,
+		Timestamp: time.Now(),
+	}
+	w.Log(entry)
+}
+
+func (w *WAL) ReadAll() []WALEntry {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	result := make([]WALEntry, len(w.entries))
+	copy(result, w.entries)
+	return result
+}
+
+func (w *WAL) Len() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.entries)
 }
 
 func defaultDegradationMatrix() *DegradationMatrix {
@@ -480,6 +765,71 @@ func (dm *DegradationMatrix) Get(component string, ft FailureType) DegradeAction
 	return ActionRestart
 }
 
+func NewDegradationMatrix() *DegradationMatrix {
+	return &DegradationMatrix{
+		rules: make(map[string]map[FailureType]DegradeAction),
+	}
+}
+
+func (dm *DegradationMatrix) Register(component, failureType, action string) {
+	ft := parseFailureType(failureType)
+	da := parseDegradeAction(action)
+	dm.Set(component, ft, da)
+}
+
+func (dm *DegradationMatrix) GetAction(component, failureType string) string {
+	ft := parseFailureType(failureType)
+	da := dm.Get(component, ft)
+	return degradeActionString(da)
+}
+
+func parseFailureType(s string) FailureType {
+	switch s {
+	case "crash":
+		return FailureCrash
+	case "hang":
+		return FailureHang
+	case "oom":
+		return FailureOOM
+	case "data_corruption":
+		return FailureDataCorruption
+	case "network":
+		return FailureNetwork
+	default:
+		return FailureCrash
+	}
+}
+
+func parseDegradeAction(s string) DegradeAction {
+	switch s {
+	case "restart":
+		return ActionRestart
+	case "reduce":
+		return ActionReduce
+	case "cripple":
+		return ActionCripple
+	case "notify":
+		return ActionNotify
+	default:
+		return ActionRestart
+	}
+}
+
+func degradeActionString(a DegradeAction) string {
+	switch a {
+	case ActionRestart:
+		return "restart"
+	case ActionReduce:
+		return "reduce"
+	case ActionCripple:
+		return "cripple"
+	case ActionNotify:
+		return "notify"
+	default:
+		return "restart"
+	}
+}
+
 func (d *Daemon) Start() error {
 	d.mu.Lock()
 	if d.state != StateStopped {
@@ -504,6 +854,7 @@ func (d *Daemon) Start() error {
 
 	d.supervisor.StartAll()
 	d.watchdog.Start(d)
+	d.startHealthEndpoint()
 
 	if err := d.writePID(); err != nil {
 		log.Printf("warning: failed to write PID: %v", err)
@@ -618,6 +969,46 @@ func (d *Daemon) run(ctx context.Context) {
 			return
 		}
 	}
+}
+
+func (d *Daemon) startHealthEndpoint() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		d.mu.RLock()
+		state := d.state.String()
+		d.mu.RUnlock()
+
+		cells := d.supervisor.ListCells()
+		healthyCount := 0
+		for _, cell := range cells {
+			cell.mu.Lock()
+			if cell.Status == StatusRunning || (cell.Status == "" && cell.State == CellRunning) {
+				healthyCount++
+			}
+			cell.mu.Unlock()
+		}
+
+		metrics := d.governor.Check()
+
+		resp := map[string]interface{}{
+			"state":         state,
+			"cells_healthy": healthyCount,
+			"cells_total":   len(cells),
+			"goroutines":    metrics.GoroutineCount,
+			"memory_mb":     metrics.AllocMB,
+			"degraded":      metrics.Degraded,
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
+	})
+
+	go func() {
+		log.Println("health endpoint listening on :9735")
+		if err := http.ListenAndServe(":9735", mux); err != nil {
+			log.Printf("health endpoint stopped: %v", err)
+		}
+	}()
 }
 
 func (d *Daemon) writePID() error {

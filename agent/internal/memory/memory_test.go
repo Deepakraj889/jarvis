@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -75,7 +76,8 @@ func TestMemoryIntegration(t *testing.T) {
 	storagePath := filepath.Join(os.TempDir(), "jarvis_test_mem")
 	defer os.RemoveAll(storagePath)
 
-	mem, err := New(storagePath)
+	emb := NewLocalEmbedding(16)
+	mem, err := New(storagePath, emb)
 	if err != nil {
 		t.Fatalf("New Memory: %v", err)
 	}
@@ -114,11 +116,12 @@ func TestMemoryIntegration(t *testing.T) {
 }
 
 func TestHNSWIndex(t *testing.T) {
-	idx := NewHNSWIndex(100)
+	emb := NewLocalEmbedding(16)
+	idx := NewHNSWIndex(100, emb)
 
-	idx.Insert(Record{Type: "email", Priority: 5})
-	idx.Insert(Record{Type: "system", Priority: 3})
-	idx.Insert(Record{Type: "file", Priority: 7})
+	idx.Insert(Record{Type: "email", Priority: 5, Summary: "email message"})
+	idx.Insert(Record{Type: "system", Priority: 3, Summary: "system event"})
+	idx.Insert(Record{Type: "file", Priority: 7, Summary: "file operation"})
 
 	if idx.Len() != 3 {
 		t.Errorf("expected 3 vectors, got %d", idx.Len())
@@ -128,4 +131,209 @@ func TestHNSWIndex(t *testing.T) {
 	if len(results) == 0 {
 		t.Error("expected search results")
 	}
+}
+
+func TestLocalEmbedding(t *testing.T) {
+	e := NewLocalEmbedding(32)
+
+	vec1, err := e.Embed("hello world")
+	if err != nil {
+		t.Fatalf("Embed: %v", err)
+	}
+
+	if len(vec1) != 32 {
+		t.Errorf("expected dimension 32, got %d", len(vec1))
+	}
+
+	if e.Dimension() != 32 {
+		t.Errorf("expected Dimension()=32, got %d", e.Dimension())
+	}
+
+	vec2, err := e.Embed("hello world")
+	if err != nil {
+		t.Fatalf("Embed2: %v", err)
+	}
+
+	for i := range vec1 {
+		if vec1[i] != vec2[i] {
+			t.Errorf("deterministic output expected at index %d: %f != %f", i, vec1[i], vec2[i])
+			break
+		}
+	}
+
+	vec3, _ := e.Embed("different text")
+	same := true
+	for i := range vec1 {
+		if vec1[i] != vec3[i] {
+			same = false
+			break
+		}
+	}
+	if same {
+		t.Error("expected different vectors for different texts")
+	}
+}
+
+func TestLocalEmbeddingEmpty(t *testing.T) {
+	e := NewLocalEmbedding(8)
+	vec, err := e.Embed("")
+	if err != nil {
+		t.Fatalf("Embed empty: %v", err)
+	}
+	if len(vec) != 8 {
+		t.Errorf("expected dimension 8, got %d", len(vec))
+	}
+	norm := 0.0
+	for _, v := range vec {
+		norm += v * v
+	}
+	if norm != 0 {
+		t.Errorf("expected zero vector for empty string, got norm %f", norm)
+	}
+}
+
+func TestT3ArchiveRoundTrip(t *testing.T) {
+	storagePath := filepath.Join(os.TempDir(), "jarvis_test_t3")
+	defer os.RemoveAll(storagePath)
+
+	emb := NewLocalEmbedding(16)
+	mem, err := New(storagePath, emb)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer mem.Close()
+
+	oldTime := time.Now().Add(-10 * 24 * time.Hour)
+	mem.Store(Record{Source: "old", Type: "archive", Timestamp: oldTime, Summary: "old record"})
+	mem.Store(Record{Source: "new", Type: "keep", Timestamp: time.Now(), Summary: "new record"})
+
+	count, err := mem.ArchiveTier3()
+	if err != nil {
+		t.Fatalf("ArchiveTier3: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("expected 1 archived record, got %d", count)
+	}
+
+	results, err := mem.QueryTier3(Query{Source: "old"})
+	if err != nil {
+		t.Fatalf("QueryTier3: %v", err)
+	}
+	if len(results) != 1 {
+		t.Errorf("expected 1 result from T3 query, got %d", len(results))
+	}
+}
+
+func TestT4SemanticGraph(t *testing.T) {
+	emb := NewLocalEmbedding(16)
+	g := NewSemanticGraph(emb, 100)
+
+	err := g.Insert(Record{Source: "test", Type: "greeting", Summary: "hello world"})
+	if err != nil {
+		t.Fatalf("Insert: %v", err)
+	}
+	err = g.Insert(Record{Source: "test", Type: "farewell", Summary: "goodbye world"})
+	if err != nil {
+		t.Fatalf("Insert2: %v", err)
+	}
+
+	if g.Len() != 2 {
+		t.Errorf("expected 2 records, got %d", g.Len())
+	}
+
+	results, err := g.SearchSimilar("hello", 1)
+	if err != nil {
+		t.Fatalf("SearchSimilar: %v", err)
+	}
+	if len(results) == 0 {
+		t.Fatal("expected search results")
+	}
+}
+
+func TestT5ProcedureCache(t *testing.T) {
+	c := NewProcedureCache(3)
+
+	c.Add(ProcedureEntry{Key: "a", Template: "template-a"})
+	c.Add(ProcedureEntry{Key: "b", Template: "template-b"})
+	c.Add(ProcedureEntry{Key: "c", Template: "template-c"})
+
+	entry, ok := c.Get("a")
+	if !ok {
+		t.Fatal("expected to find key 'a'")
+	}
+	if entry.Template != "template-a" {
+		t.Errorf("expected template-a, got %s", entry.Template)
+	}
+
+	c.Add(ProcedureEntry{Key: "d", Template: "template-d"})
+
+	_, ok = c.Get("a")
+	if ok {
+		t.Errorf("expected 'a' to be evicted (oldest), but it was found")
+	}
+
+	entries := c.List()
+	if len(entries) != 3 {
+		t.Errorf("expected 3 entries, got %d", len(entries))
+	}
+
+	c.Remove("a")
+	_, ok = c.Get("a")
+	if ok {
+		t.Errorf("expected 'a' to be removed")
+	}
+}
+
+func TestBudget(t *testing.T) {
+	storagePath := filepath.Join(os.TempDir(), "jarvis_test_budget")
+	defer os.RemoveAll(storagePath)
+
+	emb := NewLocalEmbedding(16)
+	mem, err := New(storagePath, emb)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer mem.Close()
+
+	mem.Store(Record{Source: "test", Type: "a", Summary: "record a"})
+	mem.Store(Record{Source: "test", Type: "b", Summary: "record b"})
+
+	budget := mem.Budget()
+	if budget["t1"] <= 0 {
+		t.Errorf("expected t1 > 0, got %d", budget["t1"])
+	}
+	if budget["t2"] <= 0 {
+		t.Errorf("expected t2 > 0, got %d", budget["t2"])
+	}
+	if _, ok := budget["t4"]; !ok {
+		t.Error("expected t4 in budget")
+	}
+	if _, ok := budget["t5"]; !ok {
+		t.Error("expected t5 in budget")
+	}
+	if _, ok := budget["hnsw"]; !ok {
+		t.Error("expected hnsw in budget")
+	}
+}
+
+func TestBackgroundPrefetch(t *testing.T) {
+	storagePath := filepath.Join(os.TempDir(), "jarvis_test_prefetch")
+	defer os.RemoveAll(storagePath)
+
+	emb := NewLocalEmbedding(16)
+	mem, err := New(storagePath, emb)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer mem.Close()
+
+	mem.Store(Record{Source: "test", Type: "match", Summary: "hello world greeting"})
+	mem.Store(Record{Source: "test", Type: "other", Summary: "goodbye world farewell"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	mem.StartBackgroundPrefetch(ctx)
+
+	time.Sleep(200 * time.Millisecond)
 }

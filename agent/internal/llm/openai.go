@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -33,12 +34,13 @@ func (p *OpenAIProvider) Name() string {
 }
 
 type openAIRequest struct {
-	Model          string          `json:"model"`
-	Messages       []openAIMessage `json:"messages"`
-	MaxTokens      int             `json:"max_tokens,omitempty"`
-	Temperature    float64         `json:"temperature,omitempty"`
-	Stream         bool            `json:"stream,omitempty"`
-	ResponseFormat *struct {
+	Model           string          `json:"model"`
+	Messages        []openAIMessage `json:"messages"`
+	MaxTokens       int             `json:"max_tokens,omitempty"`
+	Temperature     float64         `json:"temperature,omitempty"`
+	Stream          bool            `json:"stream,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	ResponseFormat  *struct {
 		Type string `json:"type"`
 	} `json:"response_format,omitempty"`
 }
@@ -70,14 +72,30 @@ type openAIErrorResponse struct {
 	} `json:"error"`
 }
 
+func isReasoningModel(model string) bool {
+	modelLower := strings.ToLower(model)
+	return strings.HasPrefix(modelLower, "o1") || strings.HasPrefix(modelLower, "o3")
+}
+
 func (p *OpenAIProvider) Complete(ctx context.Context, req Request) (*Response, error) {
 	start := time.Now()
 
 	oaiReq := openAIRequest{
-		Model:       p.endpoint.Model,
-		MaxTokens:   req.MaxTokens,
-		Temperature: req.Temperature,
-		Stream:      false,
+		Model:  p.endpoint.Model,
+		Stream: false,
+	}
+
+	if isReasoningModel(p.endpoint.Model) {
+		oaiReq.MaxTokens = 16384
+		if req.MaxTokens > 0 {
+			oaiReq.MaxTokens = req.MaxTokens
+		}
+		if req.Temperature > 0 {
+			oaiReq.ReasoningEffort = "medium"
+		}
+	} else {
+		oaiReq.MaxTokens = req.MaxTokens
+		oaiReq.Temperature = req.Temperature
 	}
 
 	if req.ResponseFormat != nil {
@@ -149,11 +167,22 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (<-chan Chunk,
 	ch := make(chan Chunk)
 
 	oaiReq := openAIRequest{
-		Model:       p.endpoint.Model,
-		Messages:    make([]openAIMessage, len(req.Messages)),
-		MaxTokens:   req.MaxTokens,
-		Temperature: req.Temperature,
-		Stream:      true,
+		Model:    p.endpoint.Model,
+		Messages: make([]openAIMessage, len(req.Messages)),
+		Stream:   true,
+	}
+
+	if isReasoningModel(p.endpoint.Model) {
+		oaiReq.MaxTokens = 16384
+		if req.MaxTokens > 0 {
+			oaiReq.MaxTokens = req.MaxTokens
+		}
+		if req.Temperature > 0 {
+			oaiReq.ReasoningEffort = "medium"
+		}
+	} else {
+		oaiReq.MaxTokens = req.MaxTokens
+		oaiReq.Temperature = req.Temperature
 	}
 
 	for i, m := range req.Messages {

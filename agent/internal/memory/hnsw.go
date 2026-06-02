@@ -6,19 +6,21 @@ import (
 )
 
 type HNSWIndex struct {
-	mu       sync.RWMutex
-	vectors  []Vector
-	labels   []string
-	maxNodes int
+	mu        sync.RWMutex
+	vectors   []Vector
+	labels    []string
+	maxNodes  int
+	embedding EmbeddingService
 }
 
 type Vector []float64
 
-func NewHNSWIndex(capacity int) *HNSWIndex {
+func NewHNSWIndex(capacity int, embedding EmbeddingService) *HNSWIndex {
 	return &HNSWIndex{
-		vectors:  make([]Vector, 0, capacity),
-		labels:   make([]string, 0, capacity),
-		maxNodes: capacity,
+		vectors:   make([]Vector, 0, capacity),
+		labels:    make([]string, 0, capacity),
+		maxNodes:  capacity,
+		embedding: embedding,
 	}
 }
 
@@ -30,9 +32,19 @@ func (idx *HNSWIndex) Insert(rec Record) {
 		return
 	}
 
-	vec := make(Vector, 8)
-	for i := range vec {
-		vec[i] = float64(rec.Priority) * math.Sin(float64(i+1)*float64(len(idx.vectors)+1))
+	var vec Vector
+	if idx.embedding != nil {
+		embedded, err := idx.embedding.Embed(rec.Summary)
+		if err == nil {
+			vec = embedded
+		}
+	}
+
+	if vec == nil {
+		vec = make(Vector, 8)
+		for i := range vec {
+			vec[i] = float64(rec.Priority) * math.Sin(float64(i+1)*float64(len(idx.vectors)+1))
+		}
 	}
 
 	idx.vectors = append(idx.vectors, vec)

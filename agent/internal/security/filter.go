@@ -22,16 +22,32 @@ type FilterResult struct {
 
 type Filter struct {
 	classifier *Classifier
+	ner        *NERDetector
 }
 
 func NewFilter() *Filter {
 	return &Filter{
 		classifier: NewClassifier(),
+		ner:        NewNERDetector(),
 	}
 }
 
 func (f *Filter) Process(text string) FilterResult {
+	nerLevel, nerResults := f.ner.Classify(text)
 	classification := f.classifier.Classify(text)
+
+	if nerLevel > classification.Level {
+		classification.Level = nerLevel
+		classification.Matches = make([]string, len(nerResults))
+		for i, r := range nerResults {
+			classification.Matches[i] = r.Value
+		}
+		if nerLevel >= LevelConfidential {
+			classification.Redacted = f.classifier.Redact(text)
+		} else {
+			classification.Redacted = text
+		}
+	}
 
 	switch classification.Level {
 	case LevelCritical:

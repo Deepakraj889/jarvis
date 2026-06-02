@@ -47,7 +47,8 @@ func New(cfg *config.Config) (*Agent, error) {
 
 	toolReg := tools.NewRegistry()
 
-	mem, err := memory.New(cfg.StoragePath)
+	embedding := memory.NewLocalEmbedding(128)
+	mem, err := memory.New(cfg.StoragePath, embedding)
 	if err != nil {
 		log.Printf("warning: memory init failed: %v, using nil", err)
 		mem = nil

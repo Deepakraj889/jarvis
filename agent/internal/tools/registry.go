@@ -21,6 +21,9 @@ func NewRegistry() *Registry {
 		r.tools[t.Name()] = t
 	}
 
+	RegisterMetaTools(r)
+	SetRegistryInstance(r)
+
 	return r
 }
 

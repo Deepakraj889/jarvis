@@ -206,6 +206,24 @@ func fileDelete(ctx context.Context, input map[string]interface{}) (*Result, err
 	}}, nil
 }
 
+var (
+	pluginManagerInstance *PluginManager
+	graphInstance         *ExecutionGraph
+)
+
+func init() {
+	pluginManagerInstance = NewPluginManager()
+	graphInstance = NewExecutionGraph()
+}
+
+func GetPluginManager() *PluginManager {
+	return pluginManagerInstance
+}
+
+func GetExecutionGraph() *ExecutionGraph {
+	return graphInstance
+}
+
 func getBuiltinTools() []Tool {
 	return []Tool{
 		&simpleTool{
