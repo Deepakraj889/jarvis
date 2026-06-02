@@ -13,6 +13,10 @@ target/
 dist/
 build/
 
+# Tauri generated
+ui/src-tauri/gen/
+ui/src-tauri/target/
+
 # Go
 *.exe
 *.exe~
