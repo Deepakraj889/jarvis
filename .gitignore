@@ -33,3 +33,7 @@ ui/src-tauri/target/
 
 # Agent data
 ~/.jarvis/
+
+# Temp binaries
+agent/jarvis.exe
+agent/jarvis
