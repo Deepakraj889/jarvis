@@ -72,7 +72,7 @@ func (s *IMAPSensor) Stop() {
 }
 
 func (s *IMAPSensor) checkMail(ctx context.Context, eventCh chan<- SensorEvent) {
-	addr := fmt.Sprintf("%s:%d", s.config.Host, s.config.Port)
+	addr := net.JoinHostPort(s.config.Host, fmt.Sprintf("%d", s.config.Port))
 
 	var conn net.Conn
 	var err error
