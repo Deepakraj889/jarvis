@@ -1,48 +1,86 @@
-import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useState } from "react";
+import { AgentState, stateColor } from "./types";
+import Sphere from "./components/Sphere";
+import Particles from "./components/Particles";
+import AmbientGlow from "./components/AmbientGlow";
+import StatusBar from "./components/StatusBar";
+import CausalGraph from "./components/CausalGraph";
+import { useGPU } from "./hooks/useGPU";
+import { useAgent } from "./hooks/useAgent";
 import "./App.css";
 
-type AgentState = "idle" | "thinking" | "speaking" | "urgent";
-
 function App() {
+  const gpu = useGPU();
+  const agent = useAgent();
   const [state, setState] = useState<AgentState>("idle");
-  const [message, setMessage] = useState("");
-  const [daemonStatus, setDaemonStatus] = useState("disconnected");
+  const [input, setInput] = useState("");
+  const [messages, setMessages] = useState<string[]>([]);
 
-  useEffect(() => {
-    invoke<string>("greet", { name: "Jarvis" }).then(setMessage);
-    checkDaemon();
-  }, []);
+  const color = stateColor(state);
 
-  async function checkDaemon() {
-    try {
-      const status = await invoke<string>("daemon_status");
-      setDaemonStatus(status);
-    } catch {
-      setDaemonStatus("disconnected");
-    }
+  function handleSend() {
+    if (!input.trim()) return;
+    setMessages((prev) => [...prev, input]);
+    agent.sendCommand(input);
+    setInput("");
   }
 
-  function sphereColor(): string {
-    switch (state) {
-      case "thinking": return "#00bcd4";
-      case "speaking": return "#ffd700";
-      case "urgent":   return "#ff4444";
-      default:         return "#4488ff";
-    }
+  function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "Enter") handleSend();
   }
 
   return (
     <div className="app">
-      <div className="sphere" style={{ background: sphereColor() }}>
-        <div className="sphere-glow" />
-        <div className="sphere-core" />
+      <AmbientGlow color={color} />
+
+      <div className="sphere-container">
+        <Sphere
+          color={color}
+          intensity={0.8}
+          ripple={state === "speaking"}
+          gpuTier={gpu.tier}
+        />
+        <Particles gpuTier={gpu.tier} color={color} />
       </div>
-      <div className="status-bar">
-        <span className="status-dot" data-state={daemonStatus} />
-        <span>{daemonStatus}</span>
+
+      <div className="controls">
+        <div className="state-buttons">
+          {(["idle", "thinking", "speaking", "urgent"] as AgentState[]).map((s) => (
+            <button
+              key={s}
+              className={`state-btn ${state === s ? "active" : ""}`}
+              onClick={() => setState(s)}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
       </div>
-      {message && <div className="message">{message}</div>}
+
+      <CausalGraph />
+
+      <div className="chat">
+        <div className="messages">
+          {messages.map((msg, i) => (
+            <div key={i} className="msg">{msg}</div>
+          ))}
+        </div>
+        <div className="input-row">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Ask Jarvis..."
+          />
+          <button onClick={handleSend}>Send</button>
+        </div>
+      </div>
+
+      <StatusBar
+        connected={agent.connected}
+        agentState={agent.status.mode}
+        messageCount={0}
+      />
     </div>
   );
 }
