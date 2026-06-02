@@ -169,6 +169,7 @@ type Daemon struct {
 	governor      *ResourceGovernor
 	wal           *WAL
 	degradeMatrix *DegradationMatrix
+	wss           *WebSocketServer
 }
 
 func New(cfg *config.Config) *Daemon {
@@ -182,6 +183,7 @@ func New(cfg *config.Config) *Daemon {
 	d.governor = newResourceGovernor(5000, 512)
 	d.wal = newWAL(cfg.StoragePath + "/wal.jsonl")
 	d.degradeMatrix = defaultDegradationMatrix()
+	d.wss = NewWebSocketServer(":9876")
 	return d
 }
 
@@ -855,6 +857,7 @@ func (d *Daemon) Start() error {
 	d.supervisor.StartAll()
 	d.watchdog.Start(d)
 	d.startHealthEndpoint()
+	d.wss.Start()
 
 	if err := d.writePID(); err != nil {
 		log.Printf("warning: failed to write PID: %v", err)
@@ -879,6 +882,7 @@ func (d *Daemon) Stop() error {
 
 	d.watchdog.Stop()
 	d.supervisor.StopAll()
+	d.wss.Stop()
 
 	if d.cancel != nil {
 		d.cancel()
@@ -933,6 +937,24 @@ func (d *Daemon) Governor() *ResourceGovernor {
 
 func (d *Daemon) WAL() *WAL {
 	return d.wal
+}
+
+func (d *Daemon) BroadcastState() {
+	d.mu.RLock()
+	mode := d.state.String()
+	d.mu.RUnlock()
+
+	msg := StateMessage{
+		Type:      "state_update",
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		State: AgentState{
+			Mode:      mode,
+			Thinking:  false,
+			Speaking:  false,
+			Intensity: 0.5,
+		},
+	}
+	d.wss.Broadcast(msg)
 }
 
 func (d *Daemon) run(ctx context.Context) {

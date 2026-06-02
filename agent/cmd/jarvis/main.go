@@ -1,10 +1,13 @@
 package main
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -239,24 +242,109 @@ func cmdSetup() {
 func cmdDebug() {
 	if len(os.Args) < 3 {
 		fmt.Println(`Debug commands:
-  jarvis debug trace <event_id>    Show event chain
   jarvis debug health              Show system health
-  jarvis debug snapshot            Save debug snapshot`)
+  jarvis debug trace               Show recent events
+  jarvis debug snapshot            Save debug snapshot
+  jarvis debug drift               Show drift data`)
 		return
 	}
 
 	sub := os.Args[2]
 	switch sub {
 	case "health":
-		_, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		fmt.Println("Health: OK (daemon not running)")
+		resp, err := http.Get("http://localhost:9735/health")
+		if err != nil {
+			fmt.Println("Health: daemon not running (could not connect to :9735)")
+			return
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		var data map[string]interface{}
+		json.Unmarshal(body, &data)
+		fmt.Println("Health Report:")
+		fmt.Printf("  State:         %v\n", data["state"])
+		fmt.Printf("  Cells Healthy: %v/%v\n", data["cells_healthy"], data["cells_total"])
+		fmt.Printf("  Goroutines:    %v\n", data["goroutines"])
+		fmt.Printf("  Memory:        %v MB\n", data["memory_mb"])
+		fmt.Printf("  Degraded:      %v\n", data["degraded"])
 
 	case "trace":
-		fmt.Println("Trace: available when daemon is running")
+		path := filepath.Join(config.DefaultStoragePath(), "panopticon", "events.jsonl")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Printf("Trace: no events found (%v)\n", err)
+			return
+		}
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		start := 0
+		if len(lines) > 20 {
+			start = len(lines) - 20
+		}
+		fmt.Printf("Trace: showing last %d of %d events\n", len(lines)-start, len(lines))
+		for i, line := range lines[start:] {
+			var entry map[string]interface{}
+			json.Unmarshal([]byte(line), &entry)
+			fmt.Printf("  [%d] %v\n", start+i+1, entry)
+		}
 
 	case "snapshot":
-		fmt.Println("Snapshot: saved to ~/.jarvis/debug/")
+		snapDir := filepath.Join(config.DefaultStoragePath(), "debug")
+		os.MkdirAll(snapDir, 0700)
+		ts := time.Now().Unix()
+		snapPath := filepath.Join(snapDir, fmt.Sprintf("snapshot-%d.json", ts))
+
+		snap := map[string]interface{}{
+			"timestamp": time.Now().UTC().Format(time.RFC3339),
+			"version":   1,
+		}
+
+		resp, err := http.Get("http://localhost:9735/health")
+		if err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			var healthData map[string]interface{}
+			json.Unmarshal(body, &healthData)
+			snap["daemon"] = healthData
+			resp.Body.Close()
+		}
+
+		eventsPath := filepath.Join(config.DefaultStoragePath(), "panopticon", "events.jsonl")
+		if eventsData, err := os.ReadFile(eventsPath); err == nil {
+			events := strings.Split(strings.TrimSpace(string(eventsData)), "\n")
+			if len(events) > 0 && events[0] != "" {
+				snap["panopticon_events"] = events
+			}
+		}
+
+		driftPath := filepath.Join(config.DefaultStoragePath(), "panopticon", "drift.jsonl")
+		if driftData, err := os.ReadFile(driftPath); err == nil {
+			drift := strings.Split(strings.TrimSpace(string(driftData)), "\n")
+			if len(drift) > 0 && drift[0] != "" {
+				snap["panopticon_drift"] = drift
+			}
+		}
+
+		data, _ := json.MarshalIndent(snap, "", "  ")
+		os.WriteFile(snapPath, data, 0600)
+		fmt.Printf("Snapshot: saved to %s\n", snapPath)
+
+	case "drift":
+		path := filepath.Join(config.DefaultStoragePath(), "panopticon", "drift.jsonl")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Printf("Drift: no drift data found (%v)\n", err)
+			return
+		}
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		start := 0
+		if len(lines) > 20 {
+			start = len(lines) - 20
+		}
+		fmt.Printf("Drift: showing last %d of %d entries\n", len(lines)-start, len(lines))
+		for i, line := range lines[start:] {
+			var entry map[string]interface{}
+			json.Unmarshal([]byte(line), &entry)
+			fmt.Printf("  [%d] %v\n", start+i+1, entry)
+		}
 
 	default:
 		fmt.Printf("Unknown debug command: %s\n", sub)

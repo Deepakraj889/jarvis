@@ -18,7 +18,8 @@ func TestNewAutoRepair(t *testing.T) {
 	therapy := immune.NewTherapy(pool)
 	antibody := immune.NewAntibodyEngine(50)
 
-	ar := NewAutoRepair(pool, corpus, surv, therapy, antibody)
+	mem := NewImmuneMemory(filepath.Join(os.TempDir(), "jarvis_test_ar_mem"))
+	ar := NewAutoRepair(pool, corpus, surv, therapy, antibody, mem)
 	if ar == nil {
 		t.Fatal("expected AutoRepair")
 	}
@@ -40,8 +41,9 @@ func TestAutoRepairTick(t *testing.T) {
 	surv := immune.NewSurveillance(pool, nil, nil)
 	therapy := immune.NewTherapy(pool)
 	antibody := immune.NewAntibodyEngine(50)
+	mem := NewImmuneMemory(filepath.Join(os.TempDir(), "jarvis_test_ar_tick_mem"))
 
-	ar := NewAutoRepair(pool, corpus, surv, therapy, antibody)
+	ar := NewAutoRepair(pool, corpus, surv, therapy, antibody, mem)
 	actions := ar.Tick()
 	if actions == nil || len(actions) != 0 {
 		t.Logf("Tick returned %d actions", len(actions))
@@ -62,8 +64,9 @@ func TestAutoRepairTickDegraded(t *testing.T) {
 	surv := immune.NewSurveillance(pool, nil, nil)
 	therapy := immune.NewTherapy(pool)
 	antibody := immune.NewAntibodyEngine(50)
+	mem := NewImmuneMemory(filepath.Join(os.TempDir(), "jarvis_test_ar_degraded_mem"))
 
-	ar := NewAutoRepair(pool, corpus, surv, therapy, antibody)
+	ar := NewAutoRepair(pool, corpus, surv, therapy, antibody, mem)
 	actions := ar.Tick()
 
 	t.Logf("Tick actions: %d", len(actions))
@@ -77,8 +80,9 @@ func TestAutoRepairTickCount(t *testing.T) {
 	surv := immune.NewSurveillance(pool, nil, nil)
 	therapy := immune.NewTherapy(pool)
 	antibody := immune.NewAntibodyEngine(50)
+	mem := NewImmuneMemory(filepath.Join(os.TempDir(), "jarvis_test_ar_count_mem"))
 
-	ar := NewAutoRepair(pool, corpus, surv, therapy, antibody)
+	ar := NewAutoRepair(pool, corpus, surv, therapy, antibody, mem)
 	ar.Tick()
 	ar.Tick()
 

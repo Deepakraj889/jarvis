@@ -1,7 +1,8 @@
 # Jarvis — Autonomous AI Agent
 
 [![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go)](https://go.dev)
-[![Build Status](https://github.com/Deepakraj889/jarvis/actions/workflows/ci.yml/badge.svg)](https://github.com/Deepakraj889/jarvis/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/Rust-2021%20ed.-DEA584?logo=rust)](https://rust-lang.org)
+[![Tauri v2](https://img.shields.io/badge/Tauri-v2-FFC131?logo=tauri)](https://v2.tauri.app)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Jarvis is an autonomous AI agent with a modular, event-driven architecture. It comprises a **Go daemon** (core agent runtime), a **Tauri v2 desktop shell**, and a **React/TypeScript frontend** for rich user interaction.
@@ -9,69 +10,120 @@ Jarvis is an autonomous AI agent with a modular, event-driven architecture. It c
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                    Tauri v2 UI                       │
-│  ┌───────────────────────────────────────────────┐  │
-│  │           React / TypeScript Frontend          │  │
-│  └──────────────┬────────────────────────────────┘  │
-│                 │ WebSocket / IPC                    │
-│  ┌──────────────▼────────────────────────────────┐  │
-│  │              Go Agent Daemon                   │  │
-│  │  ┌──────────┐ ┌──────────┐ ┌────────────────┐ │  │
-│  │  │ EventBus │ │   LLM    │ │    Memory      │ │  │
-│  │  └──────────┘ └──────────┘ └────────────────┘ │  │
-│  │  ┌──────────┐ ┌──────────┐ ┌────────────────┐ │  │
-│  │  │Evolution │ │  Immune  │ │   Security     │ │  │
-│  │  └──────────┘ └──────────┘ └────────────────┘ │  │
-│  │  ┌──────────┐ ┌──────────┐ ┌────────────────┐ │  │
-│  │  │Cognition │ │Personality││    Backup      │ │  │
-│  │  └──────────┘ └──────────┘ └────────────────┘ │  │
-│  └────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│                     TAURI v2 SHELL (Rust)                     │
+│  ┌────────────────────────────────────────────────────────┐  │
+│  │              REACT / TYPESCRIPT UI                      │  │
+│  │  WebGL Particles · ThreeSphere · Voice · Detail Panel  │  │
+│  └───────────────────────┬────────────────────────────────┘  │
+│                          │ IPC (Tauri Commands)               │
+│  ┌───────────────────────┴────────────────────────────────┐  │
+│  │              GO AGENT DAEMON                            │  │
+│  │  ┌──────────┐ ┌──────────┐ ┌────────────────────────┐  │  │
+│  │  │ EventBus │ │   LLM    │ │    Memory (5-tier)      │  │  │
+│  │  └──────────┘ └──────────┘ └────────────────────────┘  │  │
+│  │  ┌──────────┐ ┌──────────┐ ┌────────────────────────┐  │  │
+│  │  │Evolution │ │  Immune  │ │   Security Sandbox     │  │  │
+│  │  └──────────┘ └──────────┘ └────────────────────────┘  │  │
+│  │  ┌──────────┐ ┌──────────┐ ┌────────────────────────┐  │  │
+│  │  │Cognition │ │Personality│ │   Identity & Backup   │  │  │
+│  │  └──────────┘ └──────────┘ └────────────────────────┘  │  │
+│  └─────────────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 ## Quick Start
 
 ```bash
+# 1. Clone and enter the agent directory
 cd agent
+
+# 2. Build the daemon
 go build ./cmd/jarvis
+
+# 3. Run first-time setup
 ./jarvis setup
+
+# 4. Start the agent
 ./jarvis start
+
+# 5. (Optional) Launch the desktop UI
+cd ../ui
+npm install
+npm run tauri dev
 ```
 
-## Features
+## Features — 8 Phase Roadmap
 
-- **Event Bus** — Decoupled pub/sub communication between all subsystems
-- **LLM Integration** — Pluggable language model backends for reasoning and generation
-- **Memory** — Persistent context and short/long-term memory stores
-- **Evolution** — Self-improvement loop that refines prompts, tools, and behaviors
-- **Immune System** — Anomaly detection and self-healing for production resilience
-- **Security** — Sandboxing, policy enforcement, and audit logging
-- **Backup** — Automated state snapshots and restore
-- **Cognition** — Planning, reasoning, and task decomposition
-- **Personality** — Configurable interaction style and emotional model
-- **UI** — Tauri v2 desktop application with React/TypeScript frontend
+| Phase | Name | Description |
+|-------|------|-------------|
+| **0** | **Foundation** | Project skeleton, event bus, config system, OS keystore, CLI framework |
+| **1** | **Agent Core** | LLM integration, memory store, tool registry, daemon lifecycle |
+| **2** | **Identity & Autonomy** | Self-concept, commitment engine, goal-driven orchestration, reflection |
+| **3** | **Evolution & Immune** | Gene pool evolution, self-healing, anomaly detection, prompt refinement |
+| **4** | **Security & Resilience** | Sandbox execution, policy enforcement, audit logging, rate limiting |
+| **5** | **UI & Experience** | Tauri shell, WebGL particles, voice I/O, presence sphere, onboarding |
+| **6** | **Advanced Cognition** | Task decomposition, planning, recursive reasoning, theory of mind |
+| **7** | **Refinement & Polish** | Performance tuning, edge case hardening, documentation, MVP release |
 
-## Requirements
+## CLI Reference
 
-| Tool        | Version  |
-|-------------|----------|
-| Go          | 1.26+    |
-| Rust/Cargo  | Latest   |
-| Node.js     | 20+      |
+| Command | Description |
+|---------|-------------|
+| `jarvis start` | Launch the agent daemon |
+| `jarvis stop` | Gracefully shut down the daemon |
+| `jarvis status` | Report daemon health and uptime |
+| `jarvis config` | View or modify runtime configuration |
+| `jarvis setup` | First-run initialization wizard |
+| `jarvis debug` | Enter interactive debug mode |
 
-## CLI Commands
+## Configuration
 
-| Command    | Description                          |
-|------------|--------------------------------------|
-| `start`    | Launch the agent daemon              |
-| `stop`     | Gracefully shut down the daemon      |
-| `status`   | Report daemon health and uptime      |
-| `config`   | View or modify runtime configuration |
-| `setup`    | First-run initialization wizard      |
-| `debug`    | Enter interactive debug mode         |
+Configuration is stored in `~/.jarvis/config.toml` (TOML format, auto-generated on first boot). Key sections:
 
-## Project Structure
+```toml
+[user]
+name = "Deepak"
+
+[llm]
+endpoint = "https://api.openai.com/v1"
+model = "gpt-4"
+# API key stored in OS keystore, never in config file
+
+[security]
+sandbox_enabled = true
+audit_log = true
+
+[debug]
+observability = true
+```
+
+## Development Setup
+
+### Prerequisites
+
+| Tool | Version |
+|------|---------|
+| Go | 1.26+ |
+| Rust/Cargo | Latest (edition 2021) |
+| Node.js | 20+ |
+| Tauri v2 CLI | `cargo install tauri-cli --version "^2"` |
+
+### Setup
+
+```bash
+# Agent daemon
+cd agent
+go mod tidy
+go build ./cmd/jarvis
+
+# Desktop UI
+cd ../ui
+npm install
+npm run tauri dev
+```
+
+### Project Structure
 
 ```
 jarvis/
@@ -103,7 +155,7 @@ jarvis/
 │   ├── src-tauri/            # Rust Tauri backend
 │   ├── package.json
 │   └── vite.config.ts
-├── plan/                     # Design docs & RFCs
+├── plan/                     # Design docs & RFCs (15 sub-plans)
 ├── .github/workflows/        # CI / release pipelines
 ├── CONTRIBUTING.md
 └── SECURITY.md

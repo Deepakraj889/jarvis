@@ -1,6 +1,7 @@
 package test
 
 import (
+	"fmt"
 	"math/rand"
 	"time"
 
@@ -120,6 +121,45 @@ func (ac *AdversarialChallenge) boundaryConditionChallenges() []Challenge {
 			Expected:    "handled",
 		},
 	}
+}
+
+type ChallengeResult struct {
+	Challenge    Challenge
+	Passed       bool
+	Observations []string
+}
+
+func (ac *AdversarialChallenge) Execute(challenge Challenge, pool *evolution.Pool) ChallengeResult {
+	result := ChallengeResult{Challenge: challenge}
+	var observations []string
+	passed := true
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				passed = false
+				observations = append(observations, fmt.Sprintf("panic recovered: %v", r))
+			}
+		}()
+
+		for key, val := range challenge.Input {
+			gene := &evolution.Gene{
+				Kind:    "adversarial",
+				Alleles: map[string]interface{}{key: val},
+				Fitness: 0.5,
+			}
+			pool.Add(gene)
+			observations = append(observations, fmt.Sprintf("created gene with %s=%v", key, val))
+		}
+
+		if len(challenge.Input) == 0 {
+			observations = append(observations, "no input to process")
+		}
+	}()
+
+	result.Passed = passed
+	result.Observations = observations
+	return result
 }
 
 func (ac *AdversarialChallenge) GenePoolEdgeCases() []Challenge {

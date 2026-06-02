@@ -1,16 +1,16 @@
 package test
 
 import (
-	"sync"
+	"fmt"
 
 	"github.com/Deepakraj889/jarvis/agent/internal/evolution"
 	"github.com/Deepakraj889/jarvis/agent/internal/immune"
 )
 
 type RepairAction struct {
-	Type        string
-	Description string
-	Success     bool
+	Type        string `json:"type"`
+	Description string `json:"description"`
+	Success     bool   `json:"success"`
 }
 
 type AutoRepair struct {
@@ -20,49 +20,52 @@ type AutoRepair struct {
 	therapy      *immune.Therapy
 	antibody     *immune.AntibodyEngine
 	tickCount    int
-	mu           sync.Mutex
+	immuneMemory *ImmuneMemory
 }
 
-func NewAutoRepair(pool *evolution.Pool, corpus *immune.ResponseCorpus, surv *immune.Surveillance, therapy *immune.Therapy, antibody *immune.AntibodyEngine) *AutoRepair {
+func NewAutoRepair(pool *evolution.Pool, corpus *immune.ResponseCorpus, surv *immune.Surveillance, therapy *immune.Therapy, antibody *immune.AntibodyEngine, memory *ImmuneMemory) *AutoRepair {
 	return &AutoRepair{
 		pool:         pool,
 		corpus:       corpus,
 		surveillance: surv,
 		therapy:      therapy,
 		antibody:     antibody,
+		immuneMemory: memory,
 	}
 }
 
 func (ar *AutoRepair) Tick() []RepairAction {
-	ar.mu.Lock()
-	defer ar.mu.Unlock()
-
-	ar.tickCount++
-	actions := make([]RepairAction, 0)
-
 	health := ar.surveillance.Check()
+	ar.tickCount++
 
-	if ar.isDegraded(health) {
-		corpusEntries := ar.corpus.Query(10)
-		for _, entry := range corpusEntries {
-			passed := ar.runCorpusTest(entry)
-			if !passed {
-				antibody := ar.antibody.Generate("corpus test failed", entry.Prompt)
-				ar.therapy.MutationRateAdjustment(evolution.NewGeneIDFromBytes([]byte(antibody.ID)))
-				actions = append(actions, RepairAction{
-					Type:        "antibody_generated",
-					Description: "Generated antibody for: " + entry.Prompt,
-					Success:     true,
-				})
-			}
+	var actions []RepairAction
+
+	corpusEntries := ar.corpus.Query(10)
+	for _, entry := range corpusEntries {
+		if entry.Tokens == 0 {
+			actions = append(actions, RepairAction{
+				Type:        "corpus_test_failed",
+				Description: "corrupt entry: " + entry.Prompt,
+				Success:     false,
+			})
 		}
+	}
 
+	if health.AnomalyCount > 0 {
+		actions = append(actions, RepairAction{
+			Type:        "anomaly_detected",
+			Description: fmt.Sprintf("%d anomalies found in gene pool", health.AnomalyCount),
+		})
+		ar.antibody.Generate("gene_pool_anomaly", fmt.Sprintf("fitness_trend=%.2f anomalies=%d", health.FitnessTrend, health.AnomalyCount))
+	}
+
+	if health.FitnessTrend < -0.1 || health.DegradedGenes > health.TotalGenes/3 {
 		population := ar.pool.List("")
 		for _, g := range population {
-			if g.Fitness < 0.3 {
+			if g.Fitness < 0.2 {
 				action := ar.therapy.CrossoverRepair(g.ID)
 				actions = append(actions, RepairAction{
-					Type:        action.Type,
+					Type:        "therapy",
 					Description: action.Description,
 					Success:     action.Success,
 				})
@@ -70,19 +73,13 @@ func (ar *AutoRepair) Tick() []RepairAction {
 		}
 	}
 
+	for _, a := range actions {
+		ar.immuneMemory.Record(a.Type, a.Description, fmt.Sprintf("success=%v", a.Success))
+	}
+
 	return actions
 }
 
-func (ar *AutoRepair) isDegraded(health immune.HealthSnapshot) bool {
-	return health.FitnessTrend < -0.05 || health.DegradedGenes > int(float64(health.TotalGenes)*0.2)
-}
-
-func (ar *AutoRepair) runCorpusTest(entry immune.CorpusEntry) bool {
-	return entry.Tokens > 0 && entry.LatencyMs > 0
-}
-
 func (ar *AutoRepair) TickCount() int {
-	ar.mu.Lock()
-	defer ar.mu.Unlock()
 	return ar.tickCount
 }
