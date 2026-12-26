@@ -53,6 +53,18 @@ npm install
 npm run tauri dev
 ```
 
+## Status
+
+**Alpha / research prototype.** The daemon builds, runs, and passes 434 tests, but several subsystems are scaffolds rather than finished implementations:
+
+- **Memory embeddings are hash-based** (`fnv` per word), not semantic. `HNSWIndex` is a brute-force linear scan, not a real HNSW graph. Recall quality is low.
+- **No execution sandbox.** Tools run shell commands via `sh -c` / `cmd /c` with no isolation. A `permissionLevel` gate exists at the tool layer, but nothing at the OS layer.
+- **DuckDB, WASM, and the 2GB memory budget** described in `plan/` are not implemented.
+
+Treat this as an architecture reference and a working skeleton, not a production agent.
+
+> ⚠️ **This agent can run shell commands.** Run it inside a VM or container, never on a machine holding credentials or personal data.
+
 ## Features — 8 Phase Roadmap
 
 | Phase | Name | Description |
@@ -61,7 +73,7 @@ npm run tauri dev
 | **1** | **Agent Core** | LLM integration, memory store, tool registry, daemon lifecycle |
 | **2** | **Identity & Autonomy** | Self-concept, commitment engine, goal-driven orchestration, reflection |
 | **3** | **Evolution & Immune** | Gene pool evolution, self-healing, anomaly detection, prompt refinement |
-| **4** | **Security & Resilience** | Sandbox execution, policy enforcement, audit logging, rate limiting |
+| **4** | **Security & Resilience** | Keystore, PII classification & redaction, spend budget, tool permission levels |
 | **5** | **UI & Experience** | Tauri shell, WebGL particles, voice I/O, presence sphere, onboarding |
 | **6** | **Advanced Cognition** | Task decomposition, planning, recursive reasoning, theory of mind |
 | **7** | **Refinement & Polish** | Performance tuning, edge case hardening, documentation, MVP release |
@@ -83,7 +95,7 @@ Configuration is stored in `~/.jarvis/config.toml` (TOML format, auto-generated 
 
 ```toml
 [user]
-name = "Deepak"
+name = "your-name"
 
 [llm]
 endpoint = "https://api.openai.com/v1"
@@ -91,8 +103,7 @@ model = "gpt-4"
 # API key stored in OS keystore, never in config file
 
 [security]
-sandbox_enabled = true
-audit_log = true
+# Tools with a permission level > 0 require user approval before running.
 
 [debug]
 observability = true
@@ -135,7 +146,7 @@ jarvis/
 │   │   ├── memory/           # Memory store
 │   │   ├── evolution/        # Self-improvement engine
 │   │   ├── immune/           # Anomaly detection
-│   │   ├── security/         # Sandbox & policy
+│   │   ├── security/         # Keystore, PII redaction, spend budget
 │   │   ├── backup/           # State snapshots
 │   │   ├── cognition/        # Planning & reasoning
 │   │   ├── personality/      # Interaction model
@@ -148,7 +159,6 @@ jarvis/
 │   │   ├── onboarding/       # First-run experience
 │   │   ├── tools/            # Tool execution sandbox
 │   │   └── voice/            # Speech I/O
-│   ├── pkg/                  # Public libraries
 │   ├── go.mod / go.sum
 ├── ui/                       # Tauri v2 desktop UI
 │   ├── src/                  # React/TypeScript app
